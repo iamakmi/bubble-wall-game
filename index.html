@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>버블 월 게임 · Bubble Wall</title>
+<style>
+  /* 버블 월 게임 — 외부 의존성 없는 단일 파일. 터치 + 마우스 모두 지원. */
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; overflow: hidden; }
+  body {
+    font-family: -apple-system, "Segoe UI", "Noto Sans KR", "Malgun Gothic", sans-serif;
+    background: #0c3d1e; color: #fff;
+    display: flex; justify-content: center;
+    user-select: none; -webkit-user-select: none; touch-action: none;
+  }
+
+  /* 게임판: 모바일은 화면 전체, 데스크톱은 480px 폭으로 가운데 정렬 */
+  #wall {
+    position: relative; width: 100%; max-width: 480px; height: 100dvh;
+    background: linear-gradient(180deg, #37c24a 0%, #28a83c 45%, #1d8a30 100%);
+    overflow: hidden;
+  }
+  /* 은은한 배경 장식 거품 */
+  #wall::before {
+    content: ""; position: absolute; inset: 0;
+    background:
+      radial-gradient(circle at 18% 78%, rgba(255,255,255,.10) 0 60px, transparent 61px),
+      radial-gradient(circle at 82% 22%, rgba(255,255,255,.08) 0 90px, transparent 91px),
+      radial-gradient(circle at 68% 62%, rgba(255,255,255,.07) 0 46px, transparent 47px);
+    pointer-events: none;
+  }
+  /* 3개 레인을 나누는 점선 */
+  .lane-line {
+    position: absolute; top: 64px; bottom: 0; width: 0;
+    border-left: 3px dotted rgba(255,255,255,.55);
+  }
+  #line1 { left: 33.333%; }
+  #line2 { left: 66.666%; }
+
+  /* 상단 HUD */
+  #hud {
+    position: absolute; top: 0; left: 0; right: 0; height: 64px;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 12px; z-index: 30;
+    background: rgba(0,0,0,.18);
+    font-weight: 800;
+  }
+  #score { font-size: 22px; }
+  #score small { font-size: 13px; opacity: .85; margin-right: 4px; }
+  #timer { font-size: 26px; font-variant-numeric: tabular-nums; }
+  #timer.low { color: #ffd23e; animation: blink .5s steps(2) infinite; }
+  @keyframes blink { 50% { opacity: .35; } }
+  #lives { font-size: 20px; letter-spacing: 2px; }
+  .icon-btn {
+    background: rgba(255,255,255,.22); border: none; color: #fff;
+    width: 38px; height: 38px; border-radius: 50%; font-size: 18px;
+    cursor: pointer; display: flex; align-items: center; justify-content: center;
+  }
+  .icon-btn:active { background: rgba(255,255,255,.4); }
+
+  /* 떨어지는 오브젝트 */
+  .obj {
+    position: absolute; display: flex; align-items: center; justify-content: center;
+    cursor: pointer; z-index: 10; will-change: transform;
+  }
+  .bubble {
+    border-radius: 50%;
+    background: radial-gradient(circle at 32% 30%, rgba(255,255,255,.95), rgba(190,235,255,.75) 45%, rgba(120,200,255,.55) 100%);
+    border: 2px solid rgba(255,255,255,.85);
+    color: #0b5fa5; font-weight: 900;
+    box-shadow: 0 4px 14px rgba(0,0,0,.25), inset 0 -6px 12px rgba(255,255,255,.35);
+  }
+  .bubble.b2 {
+    background: radial-gradient(circle at 32% 30%, rgba(255,255,255,.95), rgba(255,235,170,.8) 45%, rgba(255,210,80,.6) 100%);
+    color: #9a6a00;
+  }
+  .heart {
+    background: transparent; border: none;
+    font-size: 52px; line-height: 1;
+    filter: drop-shadow(0 4px 8px rgba(0,0,0,.3));
+    animation: heartbeat 1s ease-in-out infinite;
+  }
+  @keyframes heartbeat { 0%,100% { transform: scale(1); } 30% { transform: scale(1.14); } }
+  .cloud {
+    background: #e8e8e8; border-radius: 999px;
+    box-shadow: 0 6px 14px rgba(0,0,0,.28);
+  }
+  .cloud::before, .cloud::after {
+    content: ""; position: absolute; background: #e8e8e8; border-radius: 50%;
+  }
+  .cloud::before { width: 52%; height: 78%; left: 14%; top: -32%; }
+  .cloud::after  { width: 42%; height: 62%; right: 14%; top: -22%; background: #dedede; }
+  .cloud .face {
+    position: relative; z-index: 2; font-size: 20px; color: #555;
+    font-weight: 900; letter-spacing: 1px;
+  }
+  .obj.hit { animation: pop .18s ease-out forwards; }
+  @keyframes pop { to { transform: scale(1.5); opacity: 0; } }
+  .obj.bad { animation: shake .3s ease-in-out; }
+  @keyframes shake {
+    0%,100% { transform: translateX(0); } 25% { transform: translateX(-7px); }
+    75% { transform: translateX(7px); }
+  }
+
+  /* 점수 팝업 (+2 같은 떠오르는 글자) */
+  .float-score {
+    position: absolute; z-index: 40; font-weight: 900; font-size: 26px;
+    color: #fff; text-shadow: 0 2px 6px rgba(0,0,0,.5);
+    pointer-events: none; animation: floatUp .8s ease-out forwards;
+  }
+  .float-score.bad { color: #ffb3b3; }
+  @keyframes floatUp {
+    from { opacity: 1; transform: translateY(0); }
+    to   { opacity: 0; transform: translateY(-56px); }
+  }
+
+  /* 시작 / 게임 오버 오버레이 */
+  .overlay {
+    position: absolute; inset: 0; z-index: 50;
+    background: rgba(6, 46, 20, .72);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 14px; padding: 24px; text-align: center;
+    backdrop-filter: blur(2px);
+  }
+  .overlay[hidden] { display: none; }
+  .overlay h1 { font-size: 40px; letter-spacing: 1px; }
+  .overlay h1 .b1 { color: #aee9ff; } .overlay h1 .b2 { color: #ffd23e; }
+  .overlay p { font-size: 16px; line-height: 1.7; opacity: .95; }
+  .overlay .rules { font-size: 15px; line-height: 2; background: rgba(255,255,255,.12);
+    border-radius: 14px; padding: 12px 18px; }
+  .big-btn {
+    background: #ffd23e; color: #3a2a00; border: none; border-radius: 999px;
+    font-size: 20px; font-weight: 900; padding: 14px 38px; cursor: pointer;
+    box-shadow: 0 6px 0 #c79a00, 0 8px 18px rgba(0,0,0,.3);
+  }
+  .big-btn:active { transform: translateY(4px); box-shadow: 0 2px 0 #c79a00; }
+  .best { font-size: 15px; opacity: .9; }
+  .best b { color: #ffd23e; font-size: 19px; }
+  #finalScore { font-size: 56px; font-weight: 900; color: #ffd23e; line-height: 1; }
+
+  /* 화면이 붉게 번쩍 (구름 터치 시) */
+  #flash {
+    position: absolute; inset: 0; z-index: 45; pointer-events: none;
+    background: rgba(255, 40, 40, .28); opacity: 0; transition: opacity .35s;
+  }
+  #flash.on { opacity: 1; }
+</style>
+</head>
+<body>
+<div id="wall">
+  <div class="lane-line" id="line1"></div>
+  <div class="lane-line" id="line2"></div>
+
+  <div id="hud">
+    <div id="score"><small>점수</small><span id="scoreVal">0</span></div>
+    <div id="timer">60</div>
+    <div style="display:flex; align-items:center; gap:8px;">
+      <div id="lives">❤️❤️❤️</div>
+      <button class="icon-btn" id="muteBtn" title="소리 켜기/끄기">🔊</button>
+      <button class="icon-btn" id="pauseBtn" title="일시정지">⏸️</button>
+    </div>
+  </div>
+
+  <div id="flash"></div>
+
+  <!-- 시작 화면 -->
+  <div class="overlay" id="startScreen">
+    <h1>🫧 <span class="b1">버블</span> <span class="b2">월</span> 게임</h1>
+    <p>초록 벽을 타고 떨어지는 거품을 터치해요!</p>
+    <div class="rules">
+      🫧 거품 <b>+1 / +2</b> → 점수 획득<br>
+      💗 하트 <b>+5</b> 보너스 (가끔 등장)<br>
+      ☁️ 구름을 터치하면 목숨 <b>−1</b><br>
+      ⏱️ 60초 · 목숨 3개
+    </div>
+    <button class="big-btn" id="startBtn">터치해서 시작</button>
+    <div class="best">최고 기록: <b id="bestStart">0</b>점</div>
+  </div>
+
+  <!-- 게임 오버 화면 -->
+  <div class="overlay" id="overScreen" hidden>
+    <h1>⏰ 시간 종료!</h1>
+    <div>최종 점수</div>
+    <div id="finalScore">0</div>
+    <div class="best">최고 기록: <b id="bestOver">0</b>점</div>
+    <div id="newBest" hidden>🎉 새로운 최고 기록!</div>
+    <button class="big-btn" id="retryBtn">다시 하기</button>
+  </div>
+</div>
+
+<script>
+"use strict";
+/* 버블 월 게임 — 게임 로직 전체. 외부 파일 없음. */
+
+const wall = document.getElementById("wall");
+const scoreVal = document.getElementById("scoreVal");
+const timerEl = document.getElementById("timer");
+const livesEl = document.getElementById("lives");
+const flashEl = document.getElementById("flash");
+const startScreen = document.getElementById("startScreen");
+const overScreen = document.getElementById("overScreen");
+
+const GAME_SECONDS = 60;   // 제한 시간
+const MAX_LIVES = 3;       // 목숨
+const BEST_KEY = "bubbleWallBest";
+
+const state = {
+  running: false, paused: false,
+  score: 0, lives: MAX_LIVES, timeLeft: GAME_SECONDS,
+  elapsed: 0, lastTs: 0, spawnTimer: 0, timerAcc: 0,
+  objects: [], raf: 0,
+};
+let best = +(localStorage.getItem(BEST_KEY) || 0);
+let muted = false;
+let audioCtx = null;
+
+/* ---------- 소리 (WebAudio, 외부 파일 없음) ---------- */
+function beep(freq, dur, type, vol, slideTo) {
+  if (muted) return;
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.type = type; o.frequency.setValueAtTime(freq, audioCtx.currentTime);
+    if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, audioCtx.currentTime + dur);
+    g.gain.setValueAtTime(vol, audioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+    o.connect(g).connect(audioCtx.destination);
+    o.start(); o.stop(audioCtx.currentTime + dur);
+  } catch (e) { /* 소리 실패는 게임 진행과 무관 */ }
+}
+const sfxPop   = () => beep(520, 0.12, "sine", 0.25, 940);   // 거품 터뜨릴 때
+const sfxHeart = () => { beep(660, 0.1, "sine", 0.22, 880); setTimeout(() => beep(880, 0.14, "sine", 0.22, 1320), 70); };
+const sfxBad   = () => beep(160, 0.25, "square", 0.18, 70);  // 구름 터치 시 둔탁한 소리
+
+/* ---------- 오브젝트 생성 ---------- */
+function laneX(lane) {
+  const w = wall.clientWidth, laneW = w / 3;
+  return lane * laneW + laneW / 2 + (Math.random() * 36 - 18);
+}
+function spawn() {
+  // 난이도: 시간이 지날수록 조금씩 빨라지고 자주 나온다
+  const r = Math.random();
+  let kind;
+  if (r < 0.10) kind = "heart";       // 하트 10%
+  else if (r < 0.32) kind = "cloud";  // 구름 22%
+  else if (r < 0.66) kind = "b1";     // +1 거품 34%
+  else kind = "b2";                   // +2 거품 34%
+
+  const el = document.createElement("div");
+  el.className = "obj";
+  const lane = Math.floor(Math.random() * 3);
+  const x = laneX(lane);
+  const size = kind === "cloud" ? 92 : kind === "heart" ? 58 : kind === "b2" ? 74 : 66;
+  const speed = 150 + state.elapsed * 2.6 + Math.random() * 50; // px/s, 시간 지날수록 상승
+
+  let points = 0;
+  if (kind === "b1") { el.classList.add("bubble"); el.textContent = "+1"; el.style.fontSize = "24px"; points = 1; }
+  if (kind === "b2") { el.classList.add("bubble", "b2"); el.textContent = "+2"; el.style.fontSize = "26px"; points = 2; }
+  if (kind === "heart") { el.classList.add("heart"); el.textContent = "💗"; points = 5; }
+  if (kind === "cloud") { el.classList.add("cloud"); el.innerHTML = '<span class="face">☁</span>'; points = 0; }
+
+  el.style.width = size + "px";
+  el.style.height = (kind === "cloud" ? size * 0.62 : size) + "px";
+  el.style.left = (x - size / 2) + "px";
+  el.style.top = "-110px";
+
+  el.addEventListener("pointerdown", (e) => { e.preventDefault(); onTap(el, kind, points); });
+  wall.appendChild(el);
+  state.objects.push({ el, kind, points, y: -110, speed });
+}
+
+/* ---------- 터치 처리 ---------- */
+function onTap(el, kind, points) {
+  if (!state.running || state.paused || el.dataset.dead) return;
+  el.dataset.dead = "1";
+  const rect = el.getBoundingClientRect();
+  const wrect = wall.getBoundingClientRect();
+  const cx = rect.left - wrect.left + rect.width / 2;
+  const cy = rect.top - wrect.top + rect.height / 2;
+
+  if (kind === "cloud") {
+    // 구름은 장애물: 목숨 -1
+    state.lives -= 1;
+    renderLives();
+    sfxBad();
+    flashEl.classList.add("on");
+    setTimeout(() => flashEl.classList.remove("on"), 120);
+    el.classList.add("bad");
+    floatText(cx, cy, "−1 ❤️", true);
+    setTimeout(() => removeObj(el), 300);
+    if (state.lives <= 0) return gameOver("목숨을 모두 잃었어요!");
+  } else {
+    state.score += points;
+    scoreVal.textContent = state.score;
+    if (kind === "heart") sfxHeart(); else sfxPop();
+    floatText(cx, cy, "+" + points, false);
+    el.classList.add("hit");
+    setTimeout(() => removeObj(el), 180);
+  }
+}
+function removeObj(el) {
+  el.remove();
+  state.objects = state.objects.filter(o => o.el !== el);
+}
+function floatText(x, y, text, bad) {
+  const d = document.createElement("div");
+  d.className = "float-score" + (bad ? " bad" : "");
+  d.textContent = text;
+  d.style.left = (x - 20) + "px";
+  d.style.top = (y - 14) + "px";
+  wall.appendChild(d);
+  setTimeout(() => d.remove(), 850);
+}
+
+/* ---------- HUD ---------- */
+function renderLives() {
+  livesEl.textContent = "❤️".repeat(Math.max(0, state.lives)) + "🤍".repeat(Math.max(0, MAX_LIVES - state.lives));
+}
+
+/* ---------- 게임 루프 ---------- */
+function loop(ts) {
+  if (!state.running) return;
+  if (state.paused) { state.lastTs = ts; state.raf = requestAnimationFrame(loop); return; }
+  const dt = Math.min(0.05, (ts - state.lastTs) / 1000 || 0);
+  state.lastTs = ts;
+  state.elapsed += dt;
+
+  // 타이머 (1초 단위)
+  state.timerAcc += dt;
+  if (state.timerAcc >= 1) {
+    state.timerAcc -= 1;
+    state.timeLeft -= 1;
+    timerEl.textContent = Math.max(0, state.timeLeft);
+    if (state.timeLeft <= 10) timerEl.classList.add("low");
+    if (state.timeLeft <= 0) return gameOver("시간 종료!");
+  }
+
+  // 생성 간격: 750ms → 400ms로 점점 짧아짐
+  const interval = Math.max(0.40, 0.75 - state.elapsed * 0.006);
+  state.spawnTimer += dt;
+  if (state.spawnTimer >= interval) { state.spawnTimer = 0; spawn(); }
+
+  // 떨어뜨리기
+  const h = wall.clientHeight;
+  for (const o of [...state.objects]) {
+    o.y += o.speed * dt;
+    o.el.style.top = o.y + "px";
+    if (o.y > h + 120) removeObj(o.el); // 바닥으로 떨어지면 그냥 사라짐 (감점 없음)
+  }
+  state.raf = requestAnimationFrame(loop);
+}
+
+/* ---------- 시작 / 종료 / 일시정지 ---------- */
+function startGame() {
+  document.querySelectorAll(".obj, .float-score").forEach(e => e.remove());
+  state.objects = [];
+  state.score = 0; state.lives = MAX_LIVES; state.timeLeft = GAME_SECONDS;
+  state.elapsed = 0; state.spawnTimer = 0; state.timerAcc = 0;
+  scoreVal.textContent = "0";
+  timerEl.textContent = GAME_SECONDS;
+  timerEl.classList.remove("low");
+  renderLives();
+  startScreen.hidden = true;
+  overScreen.hidden = true;
+  state.running = true; state.paused = false;
+  document.getElementById("pauseBtn").textContent = "⏸️";
+  state.lastTs = performance.now();
+  state.raf = requestAnimationFrame(loop);
+}
+function gameOver(title) {
+  state.running = false;
+  cancelAnimationFrame(state.raf);
+  document.querySelectorAll(".obj").forEach(e => e.remove());
+  state.objects = [];
+  document.querySelector("#overScreen h1").textContent = title;
+  document.getElementById("finalScore").textContent = state.score;
+  const isNew = state.score > best;
+  if (isNew) { best = state.score; localStorage.setItem(BEST_KEY, String(best)); }
+  document.getElementById("bestOver").textContent = best;
+  document.getElementById("newBest").hidden = !isNew;
+  overScreen.hidden = false;
+}
+function togglePause() {
+  if (!state.running) return;
+  state.paused = !state.paused;
+  document.getElementById("pauseBtn").textContent = state.paused ? "▶️" : "⏸️";
+}
+
+document.getElementById("startBtn").addEventListener("click", startGame);
+document.getElementById("retryBtn").addEventListener("click", startGame);
+document.getElementById("pauseBtn").addEventListener("click", togglePause);
+document.getElementById("muteBtn").addEventListener("click", (e) => {
+  muted = !muted;
+  e.currentTarget.textContent = muted ? "🔇" : "🔊";
+});
+document.getElementById("bestStart").textContent = best;
+
+/* 테스트용 훅 (검증 스크립트에서 사용. 게임 플레이에는 영향 없음) */
+window.__bubbleWall = {
+  state,
+  start: startGame,
+  spawn,
+  gameOver,
+  setTimeLeft: (s) => { state.timeLeft = s; timerEl.textContent = s; },
+  setLives: (n) => { state.lives = n; renderLives(); },
+};
+</script>
+</body>
+</html>
